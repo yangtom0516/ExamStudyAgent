@@ -203,3 +203,68 @@ class Exam(Base):
     request: Mapped[str] = mapped_column(Text)  # what the student asked for, word for word
     questions: Mapped[list[dict]] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AttemptStatus(StrEnum):
+    SUBMITTED = "submitted"  # answers saved; written answers still waiting for the Grader
+    GRADING = "grading"  # the Grader agent is running
+    GRADED = "graded"  # every question has a grade; score is set
+    GRADING_FAILED = "grading_failed"  # the Grader stopped early; grades so far are kept, Regrade re-runs
+
+
+class Attempt(Base):
+    """One submission of answers to an exam. An exam can be taken several times.
+
+    `answers` maps question id to the student's answer: {"q1": "The backup ...", "q2": ""}.
+    Every question of the exam has a key ("" = not answered); multiple-choice answers are stored
+    with the choice's spelling.
+    """
+
+    __tablename__ = "attempts"
+    __table_args__ = (
+        CheckConstraint("status IN ('submitted', 'grading', 'graded', 'grading_failed')", name="status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    exam_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    answers: Mapped[dict[str, str]] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(
+        String(20), default=AttemptStatus.SUBMITTED, server_default="submitted"
+    )
+    score: Mapped[int | None] = mapped_column(Integer)  # set once graded
+    max_score: Mapped[int] = mapped_column(Integer)  # the exam's total points
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    graded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class GradedBy(StrEnum):
+    CODE = "code"  # multiple choice, or a blank answer: no LLM needed
+    AGENT = "agent"  # a written answer graded by the Grader agent
+
+
+class AttemptGrade(Base):
+    """The grade of one question in one attempt. Regrading overwrites it (upsert on the key).
+
+    `topic_id` and `max_points` are copied from the exam, so topic scores are a plain GROUP BY
+    over this table instead of a walk through each exam's JSON.
+    """
+
+    __tablename__ = "attempt_grades"
+    __table_args__ = (
+        CheckConstraint("points BETWEEN 0 AND max_points", name="points"),
+        CheckConstraint("graded_by IN ('code', 'agent')", name="graded_by"),
+    )
+
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("attempts.id", ondelete="CASCADE"), primary_key=True
+    )
+    question_id: Mapped[str] = mapped_column(String(10), primary_key=True)  # "q3"
+    topic_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("topics.id", ondelete="CASCADE"), index=True)
+    points: Mapped[int] = mapped_column(Integer)
+    max_points: Mapped[int] = mapped_column(Integer)
+    feedback: Mapped[str] = mapped_column(Text)
+    citations: Mapped[list[dict]] = mapped_column(JSONB, default=list, server_default="[]")  # [{document_id, page}]
+    graded_by: Mapped[str] = mapped_column(String(10))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
