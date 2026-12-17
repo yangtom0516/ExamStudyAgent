@@ -9,6 +9,8 @@ from sqlalchemy import distinct, func, select
 from app.api.deps import CurrentUser, DbSession, OwnedCourse, StorageDep, VectorsDep
 from app.api.sessions import delete_session_data
 from app.db.models import Course, Document, DocumentStatus, DocumentTopic, StudySession, Topic
+from app.grading.topic_scores import MASTERED, MIN_POINTS
+from app.services.topic_scores import course_topic_scores, weak_topics
 
 router = APIRouter(prefix="/courses", tags=["courses"])
 
@@ -50,12 +52,17 @@ class TopicOut(BaseModel):
     name: str
     documents: int  # ready documents covering the topic, in any session of the course
     pages: int  # pages of those documents covering it
+    # From the first graded attempt of each exam; None/0 while the topic is untested.
+    score: int | None  # percent
+    points_earned: int
+    points_possible: int
 
 
 @router.get("/{course_id}/topics", response_model=list[TopicOut])
 async def list_topics(course: OwnedCourse, db: DbSession):
-    """The course's topics and how much material covers each. Topics stay after their documents are
-    deleted (with 0 coverage), so scores can carry over between sessions."""
+    """The course's topics, how much material covers each, and the student's score on each.
+    Topics stay after their documents are deleted (with 0 coverage), so scores carry over between
+    sessions."""
     coverage = (
         select(
             DocumentTopic.topic_id,
@@ -78,7 +85,56 @@ async def list_topics(course: OwnedCourse, db: DbSession):
         .where(Topic.course_id == course.id)
         .order_by(Topic.name)
     )
-    return [TopicOut(id=id_, name=name, documents=docs, pages=pages) for id_, name, docs, pages in rows.all()]
+    scores = await course_topic_scores(db, course.id)
+    topics = []
+    for id_, name, docs, pages in rows.all():
+        score = scores.get(id_)
+        topics.append(
+            TopicOut(
+                id=id_,
+                name=name,
+                documents=docs,
+                pages=pages,
+                score=score.percent if score else None,
+                points_earned=score.points_earned if score else 0,
+                points_possible=score.points_possible if score else 0,
+            )
+        )
+    return topics
+
+
+class WeakTopicOut(BaseModel):
+    name: str
+    score: int  # percent
+    points_earned: int
+    points_possible: int
+    questions: int
+
+
+class WeakTopicsOut(BaseModel):
+    weak: list[WeakTopicOut]  # weakest first
+    untested: list[str]  # topics with material but no graded question yet
+    rule: str  # how "weak" is decided, for display
+
+
+@router.get("/{course_id}/weak-topics", response_model=WeakTopicsOut)
+async def get_weak_topics(course: OwnedCourse, db: DbSession):
+    """The course's weakest topics (same service as the agents' get_weak_topics tool)."""
+    result = await weak_topics(db, course.id)
+    return WeakTopicsOut(
+        weak=[
+            WeakTopicOut(
+                name=s.name,
+                score=s.percent,
+                points_earned=s.points_earned,
+                points_possible=s.points_possible,
+                questions=s.questions,
+            )
+            for s in result.weak
+        ],
+        untested=result.untested,
+        rule=f"Below {round(MASTERED * 100)}%, with at least {MIN_POINTS} points tested; first attempt per exam",
+    )
 
 
 @router.get("/{course_id}", response_model=CourseOut)
