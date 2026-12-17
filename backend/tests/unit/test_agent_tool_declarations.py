@@ -30,8 +30,8 @@ def _parameter_schema(declaration) -> dict:
     return {}  # a tool without parameters
 
 
-def test_exam_writer_has_exactly_three_tools():
-    assert set(declarations()) == {"get_exam_profile", "search_course_materials", "save_exam"}
+def test_exam_writer_has_exactly_four_tools():
+    assert set(declarations()) == {"get_exam_profile", "get_weak_topics", "search_course_materials", "save_exam"}
 
 
 def test_the_model_never_sees_tool_context_or_any_id():
@@ -43,6 +43,7 @@ def test_the_model_never_sees_tool_context_or_any_id():
 def test_parameters_the_model_can_choose():
     found = declarations()
     assert found["get_exam_profile"]["params"] == set()
+    assert found["get_weak_topics"]["params"] == set()
     assert found["search_course_materials"]["params"] == {"query", "kind", "topic"}
     assert found["search_course_materials"]["required"] == {"query"}
     assert found["save_exam"]["params"] == {"title", "questions"}

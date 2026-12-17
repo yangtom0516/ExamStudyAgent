@@ -256,6 +256,19 @@ def describe_result(name: str, result: dict) -> list[str]:
         where = "; ".join(f"{filename} p.{', '.join(pages)}" for filename, pages in pages_by_file.items())
         return [f"{plural(len(hits), 'passage')}: {where}"]
 
+    if name == "get_weak_topics":
+        weak = ", ".join(f"{t['name']} ({t['score_percent']}%)" for t in result.get("weak", [])) or "none"
+        return [f"weak: {weak}; untested: {plural(len(result.get('untested', [])), 'topic')}"]
+
+    if name == "get_attempt":
+        questions = result.get("questions", [])
+        done = result.get("already_graded", [])
+        return [f"{plural(len(questions), 'written answer')} to grade" + (f" ({len(done)} graded earlier)" if done else "")]
+
+    if name == "record_grade" and "remaining" in result:
+        left = result["remaining"]
+        return [f"saved {result['question_id']}: {plural(result['points'], 'point')}; " + (f"left: {', '.join(left)}" if left else "none left")]
+
     if name == "save_exam" and result.get("exam_id"):
         return [f"saved: {plural(result['question_count'], 'question')}, {result['total_points']} points"]
 
