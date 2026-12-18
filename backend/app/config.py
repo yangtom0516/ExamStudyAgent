@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr  # required
     jwt_expire_minutes: int = 60 * 24 * 7  # login lasts 7 days
     cookie_secure: bool = False  # True in the cloud deploy: send the login cookie over HTTPS only
+    # Web origins allowed to call the API with the login cookie (comma-separated): the Next.js app.
+    cors_origins: str = "http://localhost:3000"
 
     # Gemini. The API key is needed by the ingestion worker (embeddings) and the agents.
     google_api_key: SecretStr = SecretStr("")
@@ -45,7 +47,8 @@ class Settings(BaseSettings):
     coach_model: str = ""
     exam_model: str = "gemini-3.8-flash"
     exam_max_llm_calls: int = 25  # model calls per ExamWriter run; also caps one run's cost (~$1)
-    grader_model: str = ""
+    grader_model: str = "gemini-3.8-flash"
+    grader_max_llm_calls: int = 25  # model calls per Grader run (about 2 per written answer)
     ocr_model: str = "gemini-3.5-flash-lite"  # cheap, fast, reads PDFs and images
     max_ocr_pages: int = 100  # per file; caps the cost of one huge scanned upload
     topic_model: str = "gemini-3.5-flash-lite"  # topic extraction (one call per document)

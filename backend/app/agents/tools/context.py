@@ -21,6 +21,7 @@ COURSE_ID = "course_id"
 SESSION_ID = "session_id"
 REQUEST = "request"  # what the student asked for, word for word (saved with the exam)
 LAST_EXAM_ID = "last_exam_id"  # set by save_exam; the chat stream (step 6) announces the new exam
+ATTEMPT_ID = "attempt_id"  # the attempt the Grader grades, set by the server like the identity
 
 
 @dataclass(frozen=True)
@@ -43,9 +44,19 @@ class MissingIdentityError(Exception):
     """The session state lacks the ids the server should have put there (a wiring bug)."""
 
 
-def initial_state(*, user_id: uuid.UUID, course_id: uuid.UUID, session_id: uuid.UUID, request: str) -> dict:
+def initial_state(
+    *,
+    user_id: uuid.UUID,
+    course_id: uuid.UUID,
+    session_id: uuid.UUID,
+    request: str = "",
+    attempt_id: uuid.UUID | None = None,
+) -> dict:
     """The session state the server sets before running an agent."""
-    return {USER_ID: str(user_id), COURSE_ID: str(course_id), SESSION_ID: str(session_id), REQUEST: request}
+    state = {USER_ID: str(user_id), COURSE_ID: str(course_id), SESSION_ID: str(session_id), REQUEST: request}
+    if attempt_id is not None:
+        state[ATTEMPT_ID] = str(attempt_id)
+    return state
 
 
 def identity_from(tool_context) -> Identity:
@@ -58,6 +69,14 @@ def identity_from(tool_context) -> Identity:
         )
     except (KeyError, ValueError) as exc:
         raise MissingIdentityError("This chat isn't linked to a study session; nothing can be read or saved.") from exc
+
+
+def attempt_id_from(tool_context) -> uuid.UUID:
+    """The attempt to grade: chosen by the server, never by the model."""
+    try:
+        return uuid.UUID(str(tool_context.state[ATTEMPT_ID]))
+    except (KeyError, ValueError) as exc:
+        raise MissingIdentityError("No attempt to grade was given; nothing can be read or graded.") from exc
 
 
 def tool_error(message: str) -> dict:

@@ -118,7 +118,7 @@ def test_search_filters_by_kind_and_topic(alice, call_tool):
 def test_search_with_nothing_found_says_so(alice, call_tool):
     result = call_tool("search_course_materials", alice["state"], query="anything", topic="Heaps")
     assert result["ok"] is True and result["results"] == []
-    assert "write fewer questions" in result["note"]
+    assert "No material found" in result["note"]  # what to do then is in each agent's prompt
 
 
 def test_search_rejects_bad_arguments(alice, call_tool):

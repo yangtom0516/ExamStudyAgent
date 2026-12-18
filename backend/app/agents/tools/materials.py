@@ -23,19 +23,19 @@ def make_material_tools(services: AgentServices) -> list:
     async def search_course_materials(
         query: str, tool_context: ToolContext, kind: str | None = None, topic: str | None = None
     ) -> dict:
-        """Search this study session's lecture slides and notes. Use it before writing questions
-        on a topic: every question must be based on passages found here.
+        """Search this study session's lecture slides and notes, with citations. Use it to find
+        material to write questions from, or to check what the slides say about an answer.
 
         Args:
             query: What to look for, in words or as a question, e.g. "how the backup confirms the
                 current view". Exact terms like "Theorem 3.2" or "Paxos" are matched too.
             kind: Optional. "lecture" or "notes" to search only that kind of file.
-            topic: Optional. A topic name from get_exam_profile, to search only passages tagged
-                with that topic.
+            topic: Optional. A topic name (from get_exam_profile or get_attempt), to search only
+                passages tagged with that topic.
 
         Returns:
             Up to 5 passages, best first. Each has document_id, filename, page, topics and text.
-            Cite a passage in a question's sources as {"document_id": ..., "page": ...}.
+            Cite a passage as {"document_id": ..., "page": ...}.
             An empty list means this session has no material matching the search.
         """
         try:
@@ -73,8 +73,7 @@ def make_material_tools(services: AgentServices) -> list:
             return {
                 "ok": True,
                 "results": [],
-                "note": "No material found. Try other words or no topic filter; if there is still "
-                "nothing, write fewer questions on this and say why.",
+                "note": "No material found. Try other words or no topic filter.",
             }
         return {"ok": True, "results": results}
 

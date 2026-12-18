@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
-from app.db.models import Course, Document, Exam, SessionStatus, StudySession, User
+from app.db.models import Attempt, Course, Document, Exam, SessionStatus, StudySession, User
 from app.db.session import get_db
 from app.services.security import read_access_token
 from app.services.storage import Storage
@@ -83,10 +83,25 @@ async def get_owned_exam(exam_id: uuid.UUID, user: CurrentUser, db: DbSession) -
     return exam
 
 
+async def get_owned_attempt(attempt_id: uuid.UUID, user: CurrentUser, db: DbSession) -> Attempt:
+    """The attempt from the URL's {attempt_id}, if its exam's course belongs to the logged-in user."""
+    attempt = await db.scalar(
+        select(Attempt)
+        .join(Exam, Attempt.exam_id == Exam.id)
+        .join(StudySession, Exam.session_id == StudySession.id)
+        .join(Course, StudySession.course_id == Course.id)
+        .where(Attempt.id == attempt_id, Course.user_id == user.id)
+    )
+    if attempt is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Attempt not found")
+    return attempt
+
+
 OwnedCourse = Annotated[Course, Depends(get_owned_course)]
 OwnedSession = Annotated[StudySession, Depends(get_owned_session)]
 OwnedDocument = Annotated[Document, Depends(get_owned_document)]
 OwnedExam = Annotated[Exam, Depends(get_owned_exam)]
+OwnedAttempt = Annotated[Attempt, Depends(get_owned_attempt)]
 
 
 def require_setup(study_session: StudySession) -> None:

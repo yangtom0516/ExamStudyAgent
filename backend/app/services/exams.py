@@ -159,22 +159,36 @@ async def save_exam(
     return SaveResult(exam_id=row.id)
 
 
+async def material_files(db: AsyncSession, session_id: uuid.UUID) -> dict[uuid.UUID, tuple[str, int | None]]:
+    """The session's ready lectures and notes, the only files a question or grade may cite:
+    document id -> (filename, page count)."""
+    rows = await db.execute(
+        select(Document.id, Document.filename, Document.page_count).where(
+            Document.session_id == session_id,
+            Document.status == DocumentStatus.READY,
+            Document.kind.in_([DocumentKind.LECTURE, DocumentKind.NOTES]),
+        )
+    )
+    return {document_id: (filename, page_count) for document_id, filename, page_count in rows.all()}
+
+
+def check_source(source: Source, files: dict[uuid.UUID, tuple[str, int | None]]) -> str | None:
+    """Why `source` isn't a real page of the session's material, or None if it is."""
+    if source.document_id not in files:
+        return f"source {source.document_id} is not a lecture or notes file in this session"
+    filename, page_count = files[source.document_id]
+    if page_count is not None and source.page > page_count:
+        return f"page {source.page} doesn't exist in {filename} ({page_count} pages)"
+    return None
+
+
 async def _check_against_session(
     db: AsyncSession, study_session: StudySession, draft: ExamDraft
 ) -> tuple[list[dict], list[str]]:
     """Sources must be real pages of this session's ready lectures/notes; topics must be course
     topics (saved under the course's spelling, so scores in step 5 add up per topic).
     Returns the questions ready to store, and the problems found."""
-    files = {
-        document_id: (filename, page_count)
-        for document_id, filename, page_count in await db.execute(
-            select(Document.id, Document.filename, Document.page_count).where(
-                Document.session_id == study_session.id,
-                Document.status == DocumentStatus.READY,
-                Document.kind.in_([DocumentKind.LECTURE, DocumentKind.NOTES]),
-            )
-        )
-    }
+    files = await material_files(db, study_session.id)
     topics = {
         normalized: name
         for normalized, name in await db.execute(
@@ -192,12 +206,8 @@ async def _check_against_session(
             unknown_topic = True
             errors.append(f"{label}: unknown topic {draft_question.topic!r}")
         for source in draft_question.sources:
-            if source.document_id not in files:
-                errors.append(f"{label}: source {source.document_id} is not a lecture or notes file in this session")
-                continue
-            filename, page_count = files[source.document_id]
-            if page_count is not None and source.page > page_count:
-                errors.append(f"{label}: page {source.page} doesn't exist in {filename} ({page_count} pages)")
+            if problem := check_source(source, files):
+                errors.append(f"{label}: {problem}")
         questions.append({"id": label, **draft_question.model_dump(mode="json"), "topic": topic or draft_question.topic})
 
     if unknown_topic:
