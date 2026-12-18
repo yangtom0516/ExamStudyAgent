@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr  # required
     jwt_expire_minutes: int = 60 * 24 * 7  # login lasts 7 days
     cookie_secure: bool = False  # True in the cloud deploy: send the login cookie over HTTPS only
+    # Web origins allowed to call the API with the login cookie (comma-separated): the Next.js app.
+    cors_origins: str = "http://localhost:3000"
 
     # Gemini. The API key is needed by the ingestion worker (embeddings) and the agents.
     google_api_key: SecretStr = SecretStr("")

@@ -4,7 +4,7 @@ A multi-user web app where students upload lecture slides and past exams, then c
 
 Built as a portfolio project. Design choices should be defensible in an interview without being overkill: the expected load is a handful of users at once.
 
-**Status:** steps 1–4 (foundation, ingestion, rich ingestion, ExamWriter) done; step 5 (Grader) code done, real Grader runs pending (see [Build order](#build-order)).
+**Status:** steps 1–4 done; step 5 (Grader) code done, real Grader runs pending; step 6 (StudyCoach) skipped for now; step 7 (a minimal web UI that calls ExamWriter and Grader directly) done (see [Build order](#build-order)).
 
 ---
 
@@ -318,7 +318,13 @@ Documents (only while session status = setup, else 409)
   POST   /documents/{id}/retry           only if failed
   GET    /sessions/{id}/events           SSE: ingestion progress
 
-Chat (only while session status = active)
+Agents, until StudyCoach's chat replaces them (api/agents.py; both wait for the agent, take the session's agent lock, 409 if busy)
+  POST   /sessions/{id}/exams            {request} → ExamWriter writes and saves an exam (1–3 min) → {exam_id | null, reply, error};
+                                         409 unless the session is active
+  POST   /attempts/{id}/grade            Grader grades the written answers, plain code sums the score → {status, score, max_score,
+                                         reply, error}; also Regrade (grades so far are kept); a graded attempt is returned as is
+
+Chat (only while session status = active; step 6)
   POST   /sessions/{id}/chat             {message} or {action}; SSE stream of the agent turn
   GET    /sessions/{id}/chat/history
 
@@ -335,7 +341,7 @@ Exams
 ### Concurrency rules
 
 - **Session row lock for file changes:** upload, delete, retry and start take `SELECT … FOR UPDATE` on the session row (`lock_session` in `api/deps.py`) and re-check the status while holding it, so a file can't be added as the session is being started (check-then-act race). Uploads send the file to storage *before* taking the lock, so the lock is held for milliseconds; if the re-check fails, the stored file is deleted.
-- **One agent turn at a time per session:** Redis lock `chatlock:{session_id}` (`SET NX` with 5-minute TTL). A second request gets 409 "busy". The TTL means a crashed server can't leave a chat locked forever.
+- **One agent turn at a time per session:** Redis lock `chatlock:{session_id}` (`SET NX` with 5-minute TTL, released only by its owner), used by the agent endpoints now and by the chat in step 6. A second request gets 409 "busy". The TTL means a crashed server can't leave a chat locked forever.
 - **Rate limits** in Redis per user (e.g. 20 agent turns/hour, upload limits) → 429 with a friendly message. Stricter limits for the demo account.
 - Run the API with several Uvicorn workers; agent turns are async and mostly wait on network I/O.
 
@@ -343,8 +349,21 @@ Exams
 
 ## Frontend screens
 
-| Screen | Content |
-|---|---|
+`frontend/`: Next.js 16 (App Router, TypeScript, client components) with Tailwind 4. Kept minimal on purpose. The browser calls the API directly at `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`) with the login cookie (`credentials: "include"`); the API allows the web origin via `CORS_ORIGINS`. localhost ports count as the same site, so the `SameSite=Lax` cookie is sent. No Next.js proxy, because it cuts requests off after ~30 s and writing an exam takes minutes. Any 401 sends the user to `/login`. API types and the fetch helper are in `lib/api.ts`.
+
+| Screen | Route | Content |
+|---|---|---|
+| Login / Register | `/login` | Username + password, "Log in" or "Create account" |
+| Courses | `/` | List, "+ New course" |
+| Course | `/courses/[id]` | Sessions list, "+ New session", topics with material and score (red below 70%, green otherwise, grey if untested) |
+| Session (setup) | `/sessions/[id]` | File picker with a kind (lecture / notes / past exam), file list with status, refreshed every 2 s while processing, Retry, Delete, **Start session** (disabled until all ready) |
+| Session (active) | `/sessions/[id]` | Locked file list; "Write a mock exam" box (spinner while ExamWriter runs, then opens the exam); mock exams list |
+| Take exam | `/exams/[id]` | Earlier attempts with scores; radio buttons / text boxes; Submit → saves the answers, then grades the written ones (spinner) → results |
+| Results | `/attempts/[id]` | Score, ✅/❌ per question, points, feedback, correct or model answer, rubric, pages to study; "Grade now" / "Regrade" when not graded |
+
+Left out for now: drag-and-drop, live ingestion progress over the existing SSE endpoint, live agent status lines, chat (step 6). Tailwind is pinned to 4.3.0 because 4.3.5's dependencies need Node 20.19+ (`require()` of ES modules).
+
+---|---|
 | Login / Register | Username + password |
 | Courses | List, "+ New course" |
 | Course | Sessions list, "+ New session", topic list colored by score |
@@ -412,7 +431,7 @@ JWT_SECRET=
 ## Deployment
 
 - **Local:** `docker compose up -d` → web at http://localhost:3000, Qdrant dashboard at http://localhost:6333/dashboard, Flower at http://localhost:5555.
-- **Local, before the app services are containerized:** `docker compose up -d` runs only the data stores. From `backend/`, run the API with `uv run uvicorn app.main:app --reload` and the worker with `uv run celery -A app.worker.celery_app worker -Q ingest -P solo --loglevel=info` (`-P solo` because Celery's default process pool doesn't work on Windows). Restart the worker after changing an ingestion prompt (prompts are read when it starts). SeaweedFS's file browser is at http://localhost:8888/buckets/ (local only). To try ExamWriter: `uv run python scripts/write_exam.py` (see [ExamWriter](#examwriter)); the Grader: `uv run python scripts/grade_attempt.py` (see [Grader](#grader)).
+- **Local, before the app services are containerized:** `docker compose up -d` runs only the data stores. From `backend/`, run the API with `uv run uvicorn app.main:app --reload` and the worker with `uv run celery -A app.worker.celery_app worker -Q ingest -P solo --loglevel=info` (`-P solo` because Celery's default process pool doesn't work on Windows). Restart the worker after changing an ingestion prompt (prompts are read when it starts). SeaweedFS's file browser is at http://localhost:8888/buckets/ (local only). To try ExamWriter: `uv run python scripts/write_exam.py` (see [ExamWriter](#examwriter)); the Grader: `uv run python scripts/grade_attempt.py` (see [Grader](#grader)). Web app: from `frontend/`, `npm install` once, then `npm run dev` → http://localhost:3000 (API and worker running).
 - **Cloud demo:** one VM (~4 GB RAM minimum) running the same compose file plus `caddy` for HTTPS; domain optional (a free subdomain works).
 - **Demo account** preloaded with the Monopoly sample course (`data/samples/`).
 - Nightly `pg_dump` backup. Qdrant is rebuildable from `pages`.
@@ -465,8 +484,8 @@ Each step ends with something runnable.
 - [x] **3. Rich ingestion:** OCR for scanned pages, topic extraction, past-exam structure (question types and points) + exam profile, hybrid search.
 - [x] **4. ExamWriter** + its tools + exam schema (try it with `scripts/write_exam.py`).
 - [ ] **5. Grader**, MCQ grading, attempts, topic scores.
-- [ ] **6. StudyCoach** + streaming chat endpoint + chat lock + rate limits.
-- [ ] **7. Frontend** screens.
+- [ ] **6. StudyCoach** + streaming chat endpoint + chat lock + rate limits. (Skipped for now; the UI calls the agents through `api/agents.py`.)
+- [x] **7. Frontend** screens (minimal; without chat until step 6).
 - [ ] **8. Quality:** unit/API tests in GitHub Actions, agent evals, demo account.
 - [ ] **9. Cloud deploy:** VM + Caddy + domain + backups.
 

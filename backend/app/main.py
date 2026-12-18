@@ -8,11 +8,12 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from qdrant_client import AsyncQdrantClient
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.api import attempts, auth, courses, documents, exams, health, search, sessions
+from app.api import agents, attempts, auth, courses, documents, exams, health, search, sessions
 from app.config import get_settings
 from app.ingest.embedding import GeminiEmbedder
 from app.services.storage import Storage
@@ -52,6 +53,14 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Exam Study Agent API", lifespan=lifespan)
+# The web app (another port, same site) calls the API from the browser with the login cookie.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in get_settings().cors_origins.split(",") if origin.strip()],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(courses.router)
@@ -60,3 +69,4 @@ app.include_router(documents.router)
 app.include_router(search.router)
 app.include_router(exams.router)
 app.include_router(attempts.router)
+app.include_router(agents.router)
